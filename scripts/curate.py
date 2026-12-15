@@ -136,6 +136,7 @@ TAGS = [
     {"name": "numbers", "description": "Coverage, inventory, number orders, your numbers, porting and sender verification."},
     {"name": "extractions", "description": "OCR, field extraction, classification and summaries of received faxes and documents, with saved schemas."},
     {"name": "organizations", "description": "The organizations the caller belongs to, the current one, data export and deletion requests."},
+    {"name": "projects", "description": "A project per customer inside one organization, with its own keys, webhooks, spending cap and usage."},
     {"name": "members", "description": "Members of the organization, their roles and invitations."},
     {"name": "oauth", "description": "Connected apps: the OAuth grants of the organization and their revocation."},
     {"name": "one-time-sends", "description": "One fax paid by card, with no wallet: the order, its checkout, the mailed confirmation and the receipt."},
@@ -194,6 +195,7 @@ SCOPES: dict[str, str] = {
     "get_topup_session": "billing:read",
     "cancel_topup_session": "billing:write",
     "get_topup_receipt": "billing:read",
+    "authenticate_topup_session": "billing:write",
     "list_auto_topups": "billing:read",
     "create_auto_topup": "billing:write",
     "delete_auto_topup": "billing:write",
@@ -211,6 +213,7 @@ SCOPES: dict[str, str] = {
     "create_subscription_checkout": "billing:write",
     "list_subscriptions": "billing:read",
     "create_portal_session": "billing:write",
+    "get_billing_rate": "billing:read",
     "get_capabilities": "any",
     "get_service_status": "any",
     "list_sandbox_scenarios": "sandbox:write",
@@ -250,6 +253,14 @@ SCOPES: dict[str, str] = {
     "list_number_orders": "number:read",
     "get_number_order": "number:read",
     "dismiss_number_order": "number:buy",
+    "cancel_number_order": "number:buy",
+    "get_number_requirements": "number:read",
+    "list_requirement_submissions": "number:read",
+    "create_requirement_submission": "number:buy",
+    "get_requirement_submission": "number:read",
+    "update_requirement_submission": "number:buy",
+    "upload_requirement_document": "number:buy",
+    "submit_requirement_submission": "number:buy",
     "list_numbers": "number:read",
     "get_number": "number:read",
     "update_number": "number:buy",
@@ -281,6 +292,11 @@ SCOPES: dict[str, str] = {
     "list_data_requests": "account:read",
     "withdraw_data_deletion": "org:admin",
     "download_export_archive": "signed-url",
+    "list_projects": "account:read",
+    "create_project": "project:admin",
+    "get_project": "account:read",
+    "update_project": "project:admin",
+    "get_project_usage": "billing:read",
     "get_fax_history_csv": "fax:read",
     "get_audit_csv": "org:admin",
     "get_auto_send": "policy:read",
@@ -380,6 +396,7 @@ AGENT_FORBIDDEN = {
     "number:buy",
     "member:admin",
     "org:admin",
+    "project:admin",
 }
 
 #: Schema names the server qualified by module because two classes share a name. The curated document
@@ -466,6 +483,21 @@ HINTS: dict[str, str] = {
         "403 workspace_required."
     ),
     "get_audit_csv": "The answer is CSV text. Without the Agent workspace plan it is 403 workspace_required.",
+    "authenticate_topup_session": (
+        "For a top-up in action_required. Hand the answered url to a person: only the cardholder confirms with "
+        "their bank. A top-up already paid answers url null."
+    ),
+    "create_project": "Needs project:admin, which only an owner holds. Never an agent key, never a key bound to a project.",
+    "update_project": "Needs project:admin, which only an owner holds. Never an agent key, never a key bound to a project.",
+    "get_number_requirements": "Read this before an order of a number in SE, GB or DE. It names every field and document the holder gives.",
+    "upload_requirement_document": (
+        "The file is base64 in content_base64: a PDF, JPEG or PNG of at most 10 MiB. It is stored encrypted and "
+        "never served back."
+    ),
+    "submit_requirement_submission": (
+        "The automated checks run at once. The result comes as a number_documents.reviewed event and by mail."
+    ),
+    "cancel_number_order": "Only while the order waits for its documents. The first-month hold is released and nothing is charged.",
 }
 
 #: Operations that reach the carrier with a live key. On a production server with no carrier configured
@@ -533,16 +565,54 @@ TOP_UP_URL_SCHEMA: dict[str, Any] = {
 }
 
 
-def insufficient_balance_schema(with_offer: bool, with_top_up: bool = False) -> dict[str, Any]:
+#: A key bound to a project never reads the organization's wallet, so its refusal leaves out
+#: ``available_micro``. The server drops it with the change that gives ``ApiKey`` its ``project_bound`` (1.22.0),
+#: so ``curate`` makes the field optional only when the source has that marker.
+PROJECT_BOUND_MARKER = ("ApiKey", "project_bound")
+
+#: The environment of the key that asked, ``live`` or ``test``. Test credit cannot be bought, so a client
+#: offers the top-up page on a live refusal only. The server adds it in 1.24.24 and no schema marks the
+#: change, so ``curate`` reads the version of the source.
+ENVIRONMENT_SINCE = (1, 24, 24)
+ENVIRONMENT_SCHEMA: dict[str, Any] = {
+    "type": "string",
+    "enum": ["live", "test"],
+    "description": (
+        "The environment of the key that asked. Test credit cannot be bought, so top_up_url is for a person "
+        "only on a live refusal."
+    ),
+}
+
+
+def version_tuple(version: str) -> tuple[int, ...]:
+    """``1.24.25`` as ``(1, 24, 25)``. A part that is not a number counts as 0."""
+    return tuple(int(part) if part.isdigit() else 0 for part in version.split("."))
+
+
+def insufficient_balance_schema(
+    with_offer: bool,
+    with_top_up: bool = False,
+    with_project_bound: bool = False,
+    with_environment: bool = False,
+) -> dict[str, Any]:
+    available: dict[str, Any] = {"type": "integer", "description": "What the wallet holds that is not on hold."}
+    required = ["needed_micro"]
+    if with_project_bound:
+        available["description"] += " Left out for a key bound to a project, which never reads the wallet."
+    else:
+        required.insert(0, "available_micro")
     details: dict[str, Any] = {
         "type": "object",
         "additionalProperties": True,
-        "required": ["available_micro", "needed_micro"],
+        "required": required,
         "properties": {
-            "available_micro": {"type": "integer", "description": "What the wallet holds that is not on hold."},
+            "available_micro": available,
             "needed_micro": {"type": "integer", "description": "What this fax holds."},
         },
     }
+    if with_environment:
+        details["required"].append("environment")
+        details["properties"]["environment"] = ENVIRONMENT_SCHEMA
     if with_top_up:
         details["properties"]["top_up_url"] = TOP_UP_URL_SCHEMA
     if with_offer:
@@ -571,13 +641,15 @@ def insufficient_balance_schema(with_offer: bool, with_top_up: bool = False) -> 
 #: operationId -> status -> the description of an error the server answers there and does not declare in
 #: its own document. Read from the server's routes and services (1.17.0). The codes are stable. Since 1.20.10
 #: the server writes the 409 of rotate_api_key and cancel_topup_session itself, so neither is here. The
-#: ``link_canceled`` of confirm_one_time_order is read from ``onetime/release.py`` of 1.21.2.
+#: ``link_canceled`` of confirm_one_time_order is read from ``onetime/release.py`` of 1.21.2. The details of the
+#: 402 of create_fax are read from ``faxes/service.py`` of 1.24.25.
 DOCUMENTED_ERRORS: dict[str, dict[str, str]] = {
     "create_fax": {
         "402": (
-            "The wallet does not cover this fax (insufficient_balance). details names available_micro and "
-            "needed_micro, top_up_url where a person adds funds, and one_time_offer when the send can be paid "
-            "by card instead. Nothing was held."
+            "The wallet does not cover this fax (insufficient_balance). details names needed_micro, "
+            "available_micro unless the key is bound to a project, and environment, live or test. It names "
+            "top_up_url where a person adds funds, and one_time_offer when the send can be paid by card "
+            "instead. Nothing was held."
         ),
         "403": "The key lacks the scope fax:send (scope_missing), or the send needs a person's approval (approval_required).",
         "409": (
@@ -807,6 +879,8 @@ def curate(src: dict[str, Any]) -> dict[str, Any]:
     marker_schema, marker_field = ONE_TIME_OFFER_MARKER
     with_offer = marker_field in schemas.get(marker_schema, {}).get("properties", {})
     with_top_up = TOP_UP_MARKER[1] in schemas.get(TOP_UP_MARKER[0], {}).get("properties", {})
+    with_project_bound = PROJECT_BOUND_MARKER[1] in schemas.get(PROJECT_BOUND_MARKER[0], {}).get("properties", {})
+    with_environment = version_tuple(str(src["info"]["version"])) >= ENVIRONMENT_SINCE
     # Transitive closure over the schemas themselves.
     pending = list(used)
     while pending:
@@ -877,7 +951,9 @@ def curate(src: dict[str, Any]) -> dict[str, Any]:
             "responses": responses_used,
             "schemas": {
                 **{k: renamed[k] for k in sorted(renamed)},
-                "InsufficientBalance": insufficient_balance_schema(with_offer, with_top_up),
+                "InsufficientBalance": insufficient_balance_schema(
+                    with_offer, with_top_up, with_project_bound, with_environment
+                ),
             },
         },
     }

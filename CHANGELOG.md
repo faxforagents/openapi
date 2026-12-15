@@ -3,6 +3,54 @@
 All notable changes to the public OpenAPI document are listed here. The version is the API's
 `info.version` as served at `https://api.faxforagents.com/openapi.json`.
 
+## 1.24.25 (2026-12-15)
+
+API version 1.24.25, curated from the server document at that release. 143 paths, 180 operations and
+193 schemas. 1.21.3 had 132, 165 and 175. This document skips 1.21.4 to 1.24.24. No operation and no
+field is removed.
+
+- Projects, a new tag. `list_projects` and `get_project` need `account:read`. `create_project` and
+  `update_project` need `project:admin`, a new scope that only an owner holds and no agent's API key carries.
+  `get_project_usage` needs `billing:read`.
+- `update_project` renames or archives a project. Its 409 says why an archive is refused in
+  `error.details.reason`: `default_project`, `active_numbers` or `open_holds`.
+- `ApiKeyCreate`, `AgentCreate` and `WebhookCreate` take `project_id`. `ApiKey`, `ApiKeyWithSecret` and
+  `Agent` gain `project_bound`, true when the key or agent acts only inside its project.
+- `Webhook` and `WebhookWithSecret` gain `project_id`, the project whose events it receives.
+- `Balance` gains `scope`, `project_id` and `budgets`. `scope` is `organization`, or `project` for
+  an API key bound to a project, which never reads the wallet. `available_micro` is then what the project's
+  budgets leave, and null without one. It was an integer that was never null.
+- The 402 `insufficient_balance` of `create_fax` names `details.environment`, `live` or `test`. The
+  server sends it since 1.24.24. Test credit cannot be bought, so `top_up_url` is for a person on a live
+  refusal only.
+- The same `details` leave out `available_micro` for an API key bound to a project, since 1.22.0.
+  `InsufficientBalance` no longer requires it.
+- Numbers in SE, GB and DE need the holder's details and documents. `get_number_requirements` names
+  them for a country. Six operations under `/v1/requirement-submissions` make, fill, upload and submit
+  them.
+- `NumberOrderCreate` takes `requirement_submission_id`, and `number_type` with the new type
+  `national`. `NumberOrder` names its submission, and `status` adds `awaiting_documents`, `in_review`
+  and `rejected`.
+- `cancel_number_order`, `POST /v1/number-orders/{order_id}/cancellations`, cancels an order that
+  waits for its documents. Its first-month hold is released.
+- `Coverage` gains `orderable_with_documents`, `InventoryNumber` gains `documents_required`, and the
+  `type` of `get_number_inventory` takes `national`.
+- `get_billing_rate`, `GET /v1/billing-rate`, reads the organization's agreement or coupon rate. New
+  schemas `BillingRate`, `BillingRateTerms` and `RatePrice`.
+- `authenticate_topup_session` answers the page where a cardholder confirms an automatic top-up with
+  their bank (3-D Secure). `TopupSession.status` adds `action_required`, with `action_required_at`.
+- `AutoTopup` gains `action_required_session_id`, the automatic top-up that waits for that
+  confirmation.
+- `get_usage` takes `agent_id` and groups by `month` or `agent` too. `UsageItem` gains `month` and
+  `agent_id`.
+- `Attempt` gains `transmitted_sha256`, the SHA-256 of the file that attempt sent. `Grant` gains
+  `revoke_reason`.
+- The descriptions of `provider` and `evidence` say they never name the carrier. Billing descriptions
+  say card processor and billing portal where they named the processor.
+- `create_api_key` and `get_usage` point their 404 at the shared response of the server.
+- `scripts/curate.py` gives every new operation its scope, and some of them an `x-llm.hint`. It adds
+  `project:admin` to the scopes an agent's API key can never carry.
+
 ## 1.21.3 (2026-11-17)
 
 API version 1.21.3, curated from the server document at that release. 132 paths, 165 operations and

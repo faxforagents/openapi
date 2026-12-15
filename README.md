@@ -32,7 +32,7 @@ repository holds the public OpenAPI document of the API.
 
 | File | What it is |
 |---|---|
-| [`openapi.yaml`](openapi.yaml) | OpenAPI 3.1, 165 operations in 132 paths, 175 schemas, version 1.21.3 |
+| [`openapi.yaml`](openapi.yaml) | OpenAPI 3.1, 180 operations in 143 paths, 193 schemas, version 1.24.25 |
 | [`docs/`](docs/) | The rendered reference, published at <https://faxforagents.github.io/openapi/> |
 | [`docs/llms.txt`](docs/llms.txt) | The same contract written for a model |
 | [`scripts/curate.py`](scripts/curate.py) | Produces `openapi.yaml` from the server's own document |
@@ -72,8 +72,8 @@ this document.
 
 Every operation carries an `x-llm` block naming the scope the call needs, whether the call mutates and
 whether it honours `Idempotency-Key`. A key is minted with the scopes it needs. An agent's own API key
-can never carry `approval:decide`, `key:admin`, `policy:admin`, `agent:admin`, `billing:write` or
-`webhook:admin`.
+can never carry `approval:decide`, `key:admin`, `policy:admin`, `agent:admin`, `billing:write`,
+`webhook:admin` or `project:admin`.
 
 ## The send flow
 
@@ -98,8 +98,20 @@ print, external resources are counted as blocked. At most 2 MiB of HTML.
 
 Beyond the send flow the document covers keys, webhooks, events, billing, the sandbox, approvals,
 delegated policies, agent identities and the inbox. It covers fax numbers: coverage, inventory, orders,
-porting and sender verification. It covers extractions: OCR, fields, classification, summaries and
-saved schemas. It covers the organization with its members, the auto-send setting and connected apps.
+porting and sender verification. A number in SE, GB or DE needs the holder's details and documents.
+`GET /v1/number-requirements` names them, and `/v1/requirement-submissions` takes them. It covers
+extractions: OCR, fields, classification, summaries and saved schemas. It covers the organization with
+its members, the auto-send setting and connected apps.
+
+## Projects
+
+A platform gives each of its customers a project inside one organization. `POST /v1/projects` makes
+one, with `project:admin`, a scope only an owner holds. An API key, an agent or a webhook made with
+`project_id` is bound to that project. An API key bound to a project sees and creates only that
+project's faxes, documents, numbers, inbox and usage. It never reads the organization's wallet.
+`GET /v1/balance` then answers `scope` `project`, and `available_micro` is what the project's budgets
+leave. `GET /v1/projects/{project_id}/usage` gives the faxes, pages and spend of one project per day or
+month.
 
 ## The Agent workspace
 
@@ -214,8 +226,10 @@ One envelope on every error.
 ```
 
 `402 insufficient_balance` on `POST /v1/faxes` has its own schema, `InsufficientBalance`: `details`
-carries `available_micro`, `needed_micro` and `top_up_url`, the page where a person adds funds. It
-carries `one_time_offer` too when the same send can be paid by card. `413 payload_too_large` answers a
+carries `needed_micro`, `environment` (`live` or `test`) and `top_up_url`, the page where a person adds
+funds. Test credit cannot be bought, so that page is for a live refusal. `available_micro` is there
+unless the API key is bound to a project. `details` carries `one_time_offer` too when the same send can
+be paid by card. `413 payload_too_large` answers a
 request body over the limit of its route: 1 MiB by default and 4 MiB on `POST /v1/documents`. The bytes
 of an upload and the one-time create form have their own larger limits. Every published limit is in
 one table at <https://faxforagents.com/docs/limits/>. `429` carries `Retry-After`.
