@@ -12,7 +12,7 @@ A fax job is `queued`, `active`, `partial`, `failed`, `unknown` or `delivered`. 
 
 Errors are one envelope: `{"error": {"code", "message", "retryable", "correlation_id", "details"}}`. Rate limits answer 429 with `Retry-After`.
 
-Base URL: https://api.faxforagents.com. Version 1.21.3.
+Base URL: https://api.faxforagents.com. Version 1.24.25.
 Authentication: `Authorization: Bearer ffa_live_...` or `X-API-Key`. Test keys are `ffa_test_...` and reach the sandbox only.
 
 ## Documents
@@ -109,11 +109,14 @@ Balance, ledger, top-ups, budgets, usage, invoices and the workspace subscriptio
 - `GET /v1/statement.csv` The wallet statement as CSV: every line the filters select. Scope `billing:read`.
 - `GET /v1/billing-settings` Billing settings of the organization. Scope `billing:read`.
 - `PATCH /v1/billing-settings` Change the billing email or the low-balance threshold. Scope `billing:write` (Idempotency-Key, never an agent key).
+- `GET /v1/billing-rate` Read the organization's agreement or coupon rate. Scope `billing:read`.
 - `POST /v1/topup-sessions` Open a hosted Checkout to fund the live wallet (10 to 1000 USD). Scope `billing:write` (Idempotency-Key, never an agent key).
 - `GET /v1/topup-sessions` Top-up sessions, newest first. Scope `billing:read`.
 - `GET /v1/topup-sessions/{topup_session_id}` Read a top-up session. Scope `billing:read`.
 - `POST /v1/topup-sessions/{topup_session_id}/cancel` Cancel an open top-up, so its hosted Checkout can no longer be paid. Scope `billing:write` (Idempotency-Key, never an agent key).
-- `GET /v1/topup-sessions/{topup_session_id}/receipt` Stripe's receipt for a paid top-up (manual, setup or automatic). Scope `billing:read`.
+- `POST /v1/topup-sessions/{topup_session_id}/authenticate` Send the cardholder to their bank to confirm an automatic top-up (3-D Secure). Scope `billing:write` (Idempotency-Key, never an agent key).
+  For a top-up in action_required. Hand the answered url to a person: only the cardholder confirms with their bank. A top-up already paid answers url null.
+- `GET /v1/topup-sessions/{topup_session_id}/receipt` The card receipt for a paid top-up (manual, setup or automatic). Scope `billing:read`.
 - `POST /v1/auto-topups` Opt in to auto top-up (threshold, amount, daily cap). The card is saved at the first payment. Scope `billing:write` (Idempotency-Key, never an agent key).
 - `GET /v1/auto-topups` Auto top-up settings. Scope `billing:read`.
 - `DELETE /v1/auto-topups/{auto_topup_id}` Turn auto top-up off. Scope `billing:write` (Idempotency-Key, never an agent key).
@@ -121,16 +124,16 @@ Balance, ledger, top-ups, budgets, usage, invoices and the workspace subscriptio
 - `POST /v1/budgets` Create a daily or monthly cap for the organization, a project or an agent. Scope `billing:write` (Idempotency-Key, never an agent key).
 - `PATCH /v1/budgets/{budget_id}` Change a cap's limit or status. Scope `billing:write` (Idempotency-Key, never an agent key).
 - `DELETE /v1/budgets/{budget_id}` Remove a cap: deleted when it never charged a hold, archived when it has history. Scope `billing:write` (Idempotency-Key, never an agent key).
-- `GET /v1/usage` Usage rollups by day, direction, destination and project. Scope `billing:read`.
+- `GET /v1/usage` Usage rollups by day or month, direction, destination, project and agent. Scope `billing:read`.
 - `POST /v1/usage-exports` Export usage as CSV behind a signed download. Scope `billing:read` (Idempotency-Key).
 - `GET /v1/usage-exports/{export_id}` Read a usage export (fresh link). Scope `billing:read`.
 - `GET /v1/usage-exports/{export_id}/content` The CSV behind a signed URL (no API key). Scope `signed-url`.
-- `GET /v1/invoices` Stripe invoices and receipts (hosted links). Scope `billing:read`.
-- `GET /v1/invoices/{invoice_id}` One Stripe invoice. Scope `billing:read`.
-- `GET /v1/invoices/{invoice_id}/receipt` Stripe's receipt for a paid invoice. Scope `billing:read`.
+- `GET /v1/invoices` Invoices and receipts (hosted links). Scope `billing:read`.
+- `GET /v1/invoices/{invoice_id}` One invoice. Scope `billing:read`.
+- `GET /v1/invoices/{invoice_id}/receipt` The card receipt for a paid invoice. Scope `billing:read`.
 - `POST /v1/subscriptions/checkout` Open a hosted Checkout for the Agent workspace subscription. Scope `billing:write` (Idempotency-Key, never an agent key).
 - `GET /v1/subscriptions` Subscriptions and the workspace entitlement. Scope `billing:read`.
-- `POST /v1/billing-portal-sessions` Open the Stripe customer portal (cards, invoices, the subscription). Scope `billing:write` (Idempotency-Key, never an agent key).
+- `POST /v1/billing-portal-sessions` Open the billing portal (cards, invoices, the subscription). Scope `billing:write` (Idempotency-Key, never an agent key).
 
 ### platform
 
@@ -214,6 +217,8 @@ Coverage, inventory, number orders, your numbers, porting and sender verificatio
 - `GET /v1/number-orders` List your number orders. Scope `number:read`.
 - `GET /v1/number-orders/{order_id}` Read a number order. Scope `number:read`.
 - `POST /v1/number-orders/{order_id}/dismissals` Put a failed number order away. Scope `number:buy` (Idempotency-Key, never an agent key).
+- `POST /v1/number-orders/{order_id}/cancellations` Cancel an order that waits for its documents. Scope `number:buy` (Idempotency-Key, never an agent key).
+  Only while the order waits for its documents. The first-month hold is released and nothing is charged.
 - `GET /v1/numbers` Your numbers. Scope `number:read`.
 - `GET /v1/numbers/{number_id}` One number. Scope `number:read`.
 - `PATCH /v1/numbers/{number_id}` Label, inbound route and PDF by mail of a number. Scope `number:buy` (Idempotency-Key, never an agent key).
@@ -224,6 +229,16 @@ Coverage, inventory, number orders, your numbers, porting and sender verificatio
 - `GET /v1/port-orders/{port_id}` One port order. Scope `number:read`.
 - `POST /v1/port-out-requests` Note a port-out of one of your numbers. Scope `number:buy` (Idempotency-Key, never an agent key).
 - `POST /v1/sender-verifications` Verify a number of yours as a sender (only numbers you own). Scope `number:buy` (Idempotency-Key, never an agent key).
+- `GET /v1/number-requirements` What a number in a documents country asks for. Scope `number:read`.
+  Read this before an order of a number in SE, GB or DE. It names every field and document the holder gives.
+- `POST /v1/requirement-submissions` Start the holder's details for a number. Scope `number:buy` (Idempotency-Key, never an agent key).
+- `GET /v1/requirement-submissions` Your requirement submissions. Scope `number:read`.
+- `GET /v1/requirement-submissions/{submission_id}` One requirement submission. Scope `number:read`.
+- `PATCH /v1/requirement-submissions/{submission_id}` Fill in values of a draft or of a rejected submission. Scope `number:buy` (Idempotency-Key, never an agent key).
+- `POST /v1/requirement-submissions/{submission_id}/documents` Upload a document for a field of a draft. Scope `number:buy` (Idempotency-Key, never an agent key).
+  The file is base64 in content_base64: a PDF, JPEG or PNG of at most 10 MiB. It is stored encrypted and never served back.
+- `POST /v1/requirement-submissions/{submission_id}/review-requests` Send a complete draft to the automated checks. Scope `number:buy` (Idempotency-Key, never an agent key).
+  The automated checks run at once. The result comes as a number_documents.reviewed event and by mail.
 
 ### extractions
 
@@ -260,6 +275,18 @@ The organizations the caller belongs to, the current one, data export and deleti
   Needs inbox:read as well as fax:read. The answer is CSV text. Without the Agent workspace plan it is 403 workspace_required.
 - `GET /v1/records/audit.csv` The audit trail as CSV: every action on the organization in the range. Scope `org:admin` (never an agent key).
   The answer is CSV text. Without the Agent workspace plan it is 403 workspace_required.
+
+### projects
+
+A project per customer inside one organization, with its own keys, webhooks, spending cap and usage.
+
+- `GET /v1/projects` List projects (a key bound to a project sees its own). Scope `account:read`.
+- `POST /v1/projects` Create a project for one of your customers. Scope `project:admin` (Idempotency-Key, never an agent key).
+  Needs project:admin, which only an owner holds. Never an agent key, never a key bound to a project.
+- `GET /v1/projects/{project_id}` Read a project. Scope `account:read`.
+- `PATCH /v1/projects/{project_id}` Rename or archive a project. Scope `project:admin` (Idempotency-Key, never an agent key).
+  Needs project:admin, which only an owner holds. Never an agent key, never a key bound to a project.
+- `GET /v1/projects/{project_id}/usage` Faxes, pages and spend of one project per day or month. Scope `billing:read`.
 
 ### members
 
